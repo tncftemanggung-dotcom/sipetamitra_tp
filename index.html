@@ -8388,82 +8388,148 @@ function openVerifikasiModal(lahanId) {
 
       function compressImageFile(file, maxSize, quality, callback) {
         var inputEl = null;
-        document.querySelectorAll('input[type="file"]').forEach(function(el) { if (el.files && el.files[0] === file) inputEl = el; });
+        document.querySelectorAll('input[type="file"]').forEach(function(el) {
+          if (el.files && el.files[0] === file) inputEl = el;
+        });
         var formEl = inputEl ? inputEl.closest('form') : null;
         var btn = formEl ? formEl.querySelector('button[type="submit"]') : null;
         if (btn) {
           btn._fotoCount = (btn._fotoCount || 0) + 1;
           if (!btn._fotoOrigText) btn._fotoOrigText = btn.innerText;
-          btn.disabled = true; btn.innerText = 'Memproses foto...';
+          btn.disabled = true;
+          btn.innerText = 'Mengompres foto...';
         }
         var done = false;
+        var targetMax = maxSize || 800;
+        var maxBytes = 250 * 1024; // Batas aman ~250 KB agar ringan di RAM & cepat tersimpan
+
         function finish(result) {
-          if (done) return; done = true;
-          if (btn) { btn._fotoCount = Math.max(0, (btn._fotoCount || 1) - 1); if (btn._fotoCount === 0) { btn.disabled = false; btn.innerText = btn._fotoOrigText || 'Simpan'; } }
-          if (!result) { if (inputEl) inputEl.value = ''; showToast('Foto tidak bisa diproses, coba ambil ulang atau pilih dari galeri', 'error'); }
+          if (done) return;
+          done = true;
+          if (btn) {
+            btn._fotoCount = Math.max(0, (btn._fotoCount || 1) - 1);
+            if (btn._fotoCount === 0) {
+              btn.disabled = false;
+              btn.innerText = btn._fotoOrigText || 'Simpan';
+            }
+          }
+          if (!result) {
+            if (inputEl) inputEl.value = '';
+            showToast('Foto tidak bisa diproses, coba ambil ulang atau pilih dari galeri.', 'error');
+          }
           callback(result);
         }
+
         function render(source, sw, sh, cleanup) {
+          var canvas = document.createElement('canvas');
           try {
-            var scale = Math.min(1, maxSize / Math.max(sw, sh));
+            var scale = Math.min(1, targetMax / Math.max(sw, sh));
             var tw = Math.max(1, Math.round(sw * scale));
             var th = Math.max(1, Math.round(sh * scale));
-            var canvas = document.createElement('canvas');
-            var cur = source; var cw = sw; var ch = sh;
-            while (cw > tw * 2 || ch > th * 2) {
-              var nw = Math.max(tw, Math.round(cw / 2));
-              var nh = Math.max(th, Math.round(ch / 2));
-              var step = document.createElement('canvas'); step.width = nw; step.height = nh;
-              step.getContext('2d').drawImage(cur, 0, 0, nw, nh);
-              cur = step; cw = nw; ch = nh;
+
+            canvas.width = tw;
+            canvas.height = th;
+            var ctx = canvas.getContext('2d');
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'medium';
+            ctx.drawImage(source, 0, 0, tw, th);
+
+            // Segera bebaskan memori foto asli sebelum kompresi ulang
+            if (cleanup) { cleanup(); cleanup = null; }
+
+            var q = quality || 0.72;
+            var out = canvas.toDataURL('image/jpeg', q);
+
+            for (var attempt = 0; attempt < 6 && out.length * 0.75 > maxBytes; attempt++) {
+              if (q > 0.45) {
+                q -= 0.1;
+                out = canvas.toDataURL('image/jpeg', q);
+              } else {
+                var nw = Math.max(200, Math.round(canvas.width * 0.8));
+                var nh = Math.max(200, Math.round(canvas.height * 0.8));
+                var tmp = document.createElement('canvas');
+                tmp.width = nw;
+                tmp.height = nh;
+                tmp.getContext('2d').drawImage(canvas, 0, 0, nw, nh);
+                canvas.width = nw;
+                canvas.height = nh;
+                canvas.getContext('2d').drawImage(tmp, 0, 0);
+                tmp.width = 0;
+                tmp.height = 0;
+                out = canvas.toDataURL('image/jpeg', q);
+              }
             }
-            var q = quality || 0.7; var out = null;
-            for (var attempt = 0; attempt < 8; attempt++) {
-              canvas.width = tw; canvas.height = th;
-              canvas.getContext('2d').drawImage(cur, 0, 0, tw, th);
-              out = canvas.toDataURL('image/jpeg', q);
-              if (out.length * 0.75 <= 350 * 1024) break;
-              if (q > 0.45) { q -= 0.1; }
-              else { tw = Math.max(1, Math.round(tw * 0.8)); th = Math.max(1, Math.round(th * 0.8)); }
-            }
-            if (cleanup) cleanup();
+
+            canvas.width = 0;
+            canvas.height = 0;
             finish(out);
-          } catch (err) { if (cleanup) cleanup(); finish(null); }
+          } catch (err) {
+            canvas.width = 0;
+            canvas.height = 0;
+            if (cleanup) cleanup();
+            finish(null);
+          }
         }
+
         if (window.createImageBitmap) {
-          createImageBitmap(file, { imageOrientation: 'from-image' }).then(function(bmp) {
+          // Kecilkan langsung saat decode agar RAM HP tidak penuh oleh foto kamera full-res
+          createImageBitmap(file, {
+            resizeWidth: targetMax,
+            resizeQuality: 'medium',
+            imageOrientation: 'from-image'
+          }).then(function(bmp) {
             render(bmp, bmp.width, bmp.height, function() { if (bmp.close) bmp.close(); });
-          }).catch(function() { fallback(); });
-        } else { fallback(); }
+          }).catch(function() {
+            createImageBitmap(file).then(function(bmp) {
+              render(bmp, bmp.width, bmp.height, function() { if (bmp.close) bmp.close(); });
+            }).catch(function() { fallback(); });
+          });
+        } else {
+          fallback();
+        }
+
         function fallback() {
           var url = URL.createObjectURL(file);
           var img = new Image();
-          img.onload = function() { render(img, img.naturalWidth || img.width, img.naturalHeight || img.height, function() { URL.revokeObjectURL(url); }); };
-          img.onerror = function() { URL.revokeObjectURL(url); finish(null); };
+          img.onload = function() {
+            render(img, img.naturalWidth || img.width, img.naturalHeight || img.height, function() {
+              URL.revokeObjectURL(url);
+            });
+          };
+          img.onerror = function() {
+            URL.revokeObjectURL(url);
+            finish(null);
+          };
           img.src = url;
         }
       }
 
-      // Event listener unggah berkas foto (Dokumentasi & Distribusi)
+      // Event listener unggah berkas foto (semua menu terpusat & terkompresi)
       document.addEventListener('change', function(e) {
         if (e.target.id === 'srtFile') {
           var f = e.target.files[0]; if (!f) return;
-          compressImageFile(f, 450, 0.7, function(b64) { document.getElementById('srtFileBase64').value = b64; });
+          compressImageFile(f, 600, 0.72, function(b64) {
+            if (b64) document.getElementById('srtFileBase64').value = b64;
+          });
         }
         if (e.target.id === 'distFile') {
           var f2 = e.target.files[0]; if (!f2) return;
-          compressImageFile(f2, 450, 0.7, function(b64) { document.getElementById('distFileBase64').value = b64; });
+          compressImageFile(f2, 600, 0.72, function(b64) {
+            if (b64) document.getElementById('distFileBase64').value = b64;
+          });
         }
         if (e.target.id === 'koorFotoFile') {
           var fK = e.target.files[0]; if (!fK) return;
-          compressImageFile(fK, 300, 0.7, function(b64) {
+          compressImageFile(fK, 350, 0.72, function(b64) {
+            if (!b64) return;
             document.getElementById('koorFotoBase64').value = b64;
             document.getElementById('koorFotoPreview').innerHTML = renderAvatarHtml(b64, 'w-12 h-12');
           });
         }
         if (e.target.id === 'petaniFotoFile') {
           var fP = e.target.files[0]; if (!fP) return;
-          compressImageFile(fP, 300, 0.7, function(b64) {
+          compressImageFile(fP, 350, 0.72, function(b64) {
+            if (!b64) return;
             document.getElementById('petaniFotoBase64').value = b64;
             document.getElementById('petaniFotoPreview').innerHTML = renderAvatarHtml(b64, 'w-12 h-12');
           });
@@ -8471,20 +8537,28 @@ function openVerifikasiModal(lahanId) {
         if (e.target.id === 'tanamFotoTanamanFile' || e.target.id === 'tanamFotoHamparanFile') {
           var fT = e.target.files[0]; if (!fT) return;
           var isTanaman = e.target.id === 'tanamFotoTanamanFile';
-          compressImageFile(fT, 1000, 0.75, function(base64) {
-            if (base64) {
-              var hid = document.getElementById(isTanaman ? 'tanamFotoTanaman' : 'tanamFotoHamparan');
-              var prev = document.getElementById(isTanaman ? 'tanamFotoTanamanPreview' : 'tanamFotoHamparanPreview');
-              if (hid) hid.value = base64;
-              if (prev) { prev.src = base64; prev.classList.remove('hidden'); }
-            }
+          compressImageFile(fT, 800, 0.72, function(base64) {
+            if (!base64) return;
+            var hid = document.getElementById(isTanaman ? 'tanamFotoTanaman' : 'tanamFotoHamparan');
+            var prev = document.getElementById(isTanaman ? 'tanamFotoTanamanPreview' : 'tanamFotoHamparanPreview');
+            if (hid) hid.value = base64;
+            if (prev) { prev.src = base64; prev.classList.remove('hidden'); }
           });
         }
         if (e.target.id === 'sebarFile') {
           var fS = e.target.files[0]; if (!fS) return;
-          compressImageFile(fS, 600, 0.75, function(b64) {
+          compressImageFile(fS, 700, 0.72, function(b64) {
+            if (!b64) return;
             document.getElementById('sebarFileBase64').value = b64;
             document.getElementById('sebarFotoPreview').innerHTML = '<img src="' + b64 + '" class="w-full h-full object-cover">';
+          });
+        }
+        if (e.target.id === 'bibitFile') {
+          var fB = e.target.files[0]; if (!fB) return;
+          compressImageFile(fB, 700, 0.72, function(b64) {
+            if (!b64) return;
+            document.getElementById('bibitFileBase64').value = b64;
+            document.getElementById('bibitFotoPreview').innerHTML = '<img src="' + b64 + '" class="w-full h-full object-cover">';
           });
         }
       });
@@ -9589,33 +9663,6 @@ function openVerifikasiModal(lahanId) {
         });
       }
 
-      document.addEventListener('change', function(e) {
-        if (e.target.id === 'bibitFile') {
-          var f = e.target.files[0];
-          if (!f) return;
-          var reader = new FileReader();
-          reader.onload = function(ev) {
-            var img = new Image();
-            img.onload = function() {
-              var maxSize = 600;
-              var w = img.width;
-              var h = img.height;
-              if (w > h && w > maxSize) { h = Math.round((h * maxSize) / w); w = maxSize; }
-              else if (h >= w && h > maxSize) { w = Math.round((w * maxSize) / h); h = maxSize; }
-              var canvas = document.createElement('canvas');
-              canvas.width = w;
-              canvas.height = h;
-              canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-              var compressed = canvas.toDataURL('image/jpeg', 0.75);
-              document.getElementById('bibitFileBase64').value = compressed;
-              document.getElementById('bibitFotoPreview').innerHTML = '<img src="' + compressed + '" class="w-full h-full object-cover">';
-            };
-            img.src = ev.target.result;
-          };
-          reader.readAsDataURL(f);
-        }
-      });
-
      function renderNavUserAvatar() {
         var foto = currentUser ? (currentUser.foto || '') : '';
         var elDesk = document.getElementById('navUserAvatar');
@@ -9733,64 +9780,52 @@ function openVerifikasiModal(lahanId) {
           if (!f) return;
           var btn = document.getElementById('btnUploadUserFoto');
           btn.disabled = true;
-          btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>Mengunggah...</span>';
+          btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>Mengompres & mengunggah...</span>';
 
-          var reader = new FileReader();
-          reader.onload = function(ev) {
-            var img = new Image();
-            img.onload = function() {
-              var maxSize = 350;
-              var w = img.width;
-              var h = img.height;
-              if (w > h && w > maxSize) { h = Math.round((h * maxSize) / w); w = maxSize; }
-              else if (h >= w && h > maxSize) { w = Math.round((w * maxSize) / h); h = maxSize; }
-              var canvas = document.createElement('canvas');
-              canvas.width = w;
-              canvas.height = h;
-              canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-              var compressed = canvas.toDataURL('image/jpeg', 0.75);
+          compressImageFile(f, 350, 0.72, function(compressed) {
+            if (!compressed) {
+              btn.disabled = false;
+              btn.innerHTML = '<i class="fa-solid fa-camera"></i> <span>Upload / Ganti Foto Profil</span>';
+              e.target.value = '';
+              return;
+            }
 
-              // Optimistic: avatar lokal langsung berubah (tetap tampil walau offline/antre).
-              var prevFoto = currentUser.foto;
-              currentUser.foto = compressed;
-              try { localStorage.setItem('sipeta_user', JSON.stringify(currentUser)); } catch (errLS) {}
-              renderNavUserAvatar();
-              document.getElementById('upAvatar').innerHTML = renderAvatarHtml(compressed, 'w-16 h-16 ring-2 ring-white/40');
+            var prevFoto = currentUser.foto;
+            currentUser.foto = compressed;
+            try { localStorage.setItem('sipeta_user', JSON.stringify(currentUser)); } catch (errLS) {}
+            renderNavUserAvatar();
+            document.getElementById('upAvatar').innerHTML = renderAvatarHtml(compressed, 'w-16 h-16 ring-2 ring-white/40');
 
-              gasRun('updateUserProfilePhoto', sessionToken, compressed).then(function(res) {
-                btn.disabled = false;
-                btn.innerHTML = '<i class="fa-solid fa-camera"></i> <span>Upload / Ganti Foto Profil</span>';
-                e.target.value = '';
-                if (res.sessionExpired) { handleSessionExpired(); return; }
-                if (res.success) {
-                  // Saat antre (queued), res.foto kosong: pertahankan versi lokal.
-                  if (res.foto) currentUser.foto = res.foto;
-                  try { localStorage.setItem('sipeta_user', JSON.stringify(currentUser)); } catch (errLS) {}
-                  renderNavUserAvatar();
-                  document.getElementById('upAvatar').innerHTML = renderAvatarHtml(currentUser.foto, 'w-16 h-16 ring-2 ring-white/40');
-                  updateDataBadge();
-                  showToast(res.queued ? OFFLINE_SAVED_MSG : 'Foto profil berhasil diperbarui.', res.queued ? 'warning' : 'success');
-                } else {
-                  currentUser.foto = prevFoto;
-                  try { localStorage.setItem('sipeta_user', JSON.stringify(currentUser)); } catch (errLS) {}
-                  renderNavUserAvatar();
-                  document.getElementById('upAvatar').innerHTML = renderAvatarHtml(prevFoto || '', 'w-16 h-16 ring-2 ring-white/40');
-                  showToast(res.message || 'Gagal memperbarui foto profil.', 'error');
-                }
-              }).catch(function(err) {
-                btn.disabled = false;
-                btn.innerHTML = '<i class="fa-solid fa-camera"></i> <span>Upload / Ganti Foto Profil</span>';
-                e.target.value = '';
+            gasRun('updateUserProfilePhoto', sessionToken, compressed).then(function(res) {
+              btn.disabled = false;
+              btn.innerHTML = '<i class="fa-solid fa-camera"></i> <span>Upload / Ganti Foto Profil</span>';
+              e.target.value = '';
+              if (res.sessionExpired) { handleSessionExpired(); return; }
+              if (res.success) {
+                if (res.foto) currentUser.foto = res.foto;
+                try { localStorage.setItem('sipeta_user', JSON.stringify(currentUser)); } catch (errLS) {}
+                renderNavUserAvatar();
+                document.getElementById('upAvatar').innerHTML = renderAvatarHtml(currentUser.foto, 'w-16 h-16 ring-2 ring-white/40');
+                updateDataBadge();
+                showToast(res.queued ? OFFLINE_SAVED_MSG : 'Foto profil berhasil diperbarui.', res.queued ? 'warning' : 'success');
+              } else {
                 currentUser.foto = prevFoto;
                 try { localStorage.setItem('sipeta_user', JSON.stringify(currentUser)); } catch (errLS) {}
                 renderNavUserAvatar();
                 document.getElementById('upAvatar').innerHTML = renderAvatarHtml(prevFoto || '', 'w-16 h-16 ring-2 ring-white/40');
-                showToast(err.message, 'error');
-              });
-            };
-            img.src = ev.target.result;
-          };
-          reader.readAsDataURL(f);
+                showToast(res.message || 'Gagal memperbarui foto profil.', 'error');
+              }
+            }).catch(function(err) {
+              btn.disabled = false;
+              btn.innerHTML = '<i class="fa-solid fa-camera"></i> <span>Upload / Ganti Foto Profil</span>';
+              e.target.value = '';
+              currentUser.foto = prevFoto;
+              try { localStorage.setItem('sipeta_user', JSON.stringify(currentUser)); } catch (errLS) {}
+              renderNavUserAvatar();
+              document.getElementById('upAvatar').innerHTML = renderAvatarHtml(prevFoto || '', 'w-16 h-16 ring-2 ring-white/40');
+              showToast(err.message, 'error');
+            });
+          });
         }
       }); 
 
