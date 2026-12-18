@@ -9593,11 +9593,26 @@ function openVerifikasiModal(lahanId) {
         if (e.target.id === 'bibitFile') {
           var f = e.target.files[0];
           if (!f) return;
-          compressImageFile(f, 600, 0.75, function(compressed) {
-            if (!compressed) { document.getElementById('bibitFileBase64').value = ''; return; }
-            document.getElementById('bibitFileBase64').value = compressed;
-            document.getElementById('bibitFotoPreview').innerHTML = '<img src="' + compressed + '" class="w-full h-full object-cover">';
-          });
+          var reader = new FileReader();
+          reader.onload = function(ev) {
+            var img = new Image();
+            img.onload = function() {
+              var maxSize = 600;
+              var w = img.width;
+              var h = img.height;
+              if (w > h && w > maxSize) { h = Math.round((h * maxSize) / w); w = maxSize; }
+              else if (h >= w && h > maxSize) { w = Math.round((w * maxSize) / h); h = maxSize; }
+              var canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+              var compressed = canvas.toDataURL('image/jpeg', 0.75);
+              document.getElementById('bibitFileBase64').value = compressed;
+              document.getElementById('bibitFotoPreview').innerHTML = '<img src="' + compressed + '" class="w-full h-full object-cover">';
+            };
+            img.src = ev.target.result;
+          };
+          reader.readAsDataURL(f);
         }
       });
 
@@ -9720,13 +9735,20 @@ function openVerifikasiModal(lahanId) {
           btn.disabled = true;
           btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>Mengunggah...</span>';
 
-          compressImageFile(f, 350, 0.75, function(compressed) {
-              if (!compressed) {
-                btn.disabled = false;
-                btn.innerHTML = '<i class="fa-solid fa-camera"></i> <span>Upload / Ganti Foto Profil</span>';
-                e.target.value = '';
-                return;
-              }
+          var reader = new FileReader();
+          reader.onload = function(ev) {
+            var img = new Image();
+            img.onload = function() {
+              var maxSize = 350;
+              var w = img.width;
+              var h = img.height;
+              if (w > h && w > maxSize) { h = Math.round((h * maxSize) / w); w = maxSize; }
+              else if (h >= w && h > maxSize) { w = Math.round((w * maxSize) / h); h = maxSize; }
+              var canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+              var compressed = canvas.toDataURL('image/jpeg', 0.75);
 
               // Optimistic: avatar lokal langsung berubah (tetap tampil walau offline/antre).
               var prevFoto = currentUser.foto;
@@ -9765,7 +9787,10 @@ function openVerifikasiModal(lahanId) {
                 document.getElementById('upAvatar').innerHTML = renderAvatarHtml(prevFoto || '', 'w-16 h-16 ring-2 ring-white/40');
                 showToast(err.message, 'error');
               });
-          });
+            };
+            img.src = ev.target.result;
+          };
+          reader.readAsDataURL(f);
         }
       }); 
 
