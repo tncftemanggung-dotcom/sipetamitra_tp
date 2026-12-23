@@ -1,5 +1,5 @@
-// sw.js - Versi 9.6.3 (offline app shell untuk SIPETA MITRA)
-const CACHE_NAME = 'sipeta-mitra-tp-v1.0.0';
+// sw.js - Versi 9.6.4 (offline app shell untuk SIPETA MITRA)
+const CACHE_NAME = 'sipeta-mitra-tp-v1.0.1';
 
 // File lokal: dicache satu per satu, jika ada yang 404 tidak menggagalkan yang lain
 const LOCAL_SHELL = [
@@ -37,7 +37,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
       Promise.allSettled([
-        ...LOCAL_SHELL.map((u) => cache.add(u)),
+        ...LOCAL_SHELL.map((u) => cache.add(new Request(u, { cache: 'reload' }))),
         ...CDN_SHELL.map((u) =>
           fetch(new Request(u, { mode: 'no-cors' })).then((res) => cache.put(u, res))
         )
